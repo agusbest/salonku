@@ -57,8 +57,8 @@ const MENU = [
     {
         title: 'Pelanggan',
         items: [
-            { to: '/admin/booking', label: 'Booking & Jadwal', icon: 'booking' },
             { to: '/admin/pelanggan', label: 'Data Pelanggan', icon: 'pelanggan' },
+            { to: '/admin/booking', label: 'Booking & Jadwal', icon: 'booking' },
             { to: '/admin/pengingat', label: 'Pengingat WhatsApp', icon: 'pengingat' },
         ],
     },
