@@ -25,6 +25,9 @@ const ICONS = {
     laporan: 'M4 20V4m0 16h16M8 16v-5m4 5V8m4 8v-3',
     toko: 'M3 9 4.5 4h15L21 9M3 9v11h18V9M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-5h6v5',
     terapis: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM5 21v-1a7 7 0 0 1 14 0v1M17 4l2-2m0 4 2-1',
+    booking: 'M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm4 9 2 2 4-4',
+    pelanggan: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10v-1a6 6 0 0 1 12 0v1M17 11l2 2 4-4',
+    pengingat: 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0',
     user: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm13 9v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8',
     logout: 'M10 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5M14 8l4 4-4 4M18 12H9',
     menu: 'M4 6h16M4 12h16M4 18h16',
@@ -49,6 +52,14 @@ const MENU = [
             { to: '/admin/pembelian', label: 'Pembelian Produk', icon: 'beli' },
             { to: '/admin/penjualan', label: 'Kasir Salon', icon: 'jual' },
             { to: '/admin/biaya', label: 'Biaya Operasional', icon: 'biaya' },
+        ],
+    },
+    {
+        title: 'Pelanggan',
+        items: [
+            { to: '/admin/booking', label: 'Booking & Jadwal', icon: 'booking' },
+            { to: '/admin/pelanggan', label: 'Data Pelanggan', icon: 'pelanggan' },
+            { to: '/admin/pengingat', label: 'Pengingat WhatsApp', icon: 'pengingat' },
         ],
     },
     {

@@ -12,7 +12,7 @@ import {
   uploadImage,
 } from "../services/api";
 import { formatAngka, formatRupiah, kategoriTanpaStok } from "../utils";
-import { KATEGORI, SATUAN } from "../constants";
+import { KATEGORI, LAYANAN_BAWAAN, SATUAN } from "../constants";
 
 import Loader from '../components/Loader';
 import KuotaDemo from '../components/KuotaDemo';
@@ -29,6 +29,8 @@ const emptyForm = {
   harga_beli_terakhir: "",
   harga_jual_terakhir: "",
   stok_minimum: 2,
+  durasi_menit: LAYANAN_BAWAAN[KATEGORI[0]]?.durasi || "",
+  ingat_hari: LAYANAN_BAWAAN[KATEGORI[0]]?.ingat ?? "",
   is_active: true,
 };
 
@@ -92,6 +94,8 @@ function AdminBarang() {
       harga_beli_terakhir: row.harga_beli_terakhir || "",
       harga_jual_terakhir: row.harga_jual_terakhir || "",
       stok_minimum: row.stok_minimum ?? 1,
+      durasi_menit: row.durasi_menit || LAYANAN_BAWAAN[row.kategori]?.durasi || "",
+      ingat_hari: row.ingat_hari ?? LAYANAN_BAWAAN[row.kategori]?.ingat ?? "",
       is_active: row.is_active,
       sku: row.sku || "",
       gambar: row.gambar || "",
@@ -122,6 +126,8 @@ function AdminBarang() {
       harga_beli_terakhir: Number(form.harga_beli_terakhir || 0),
       harga_jual_terakhir: Number(form.harga_jual_terakhir || 0),
       stok_minimum: Number(form.stok_minimum || 0),
+      durasi_menit: Number(form.durasi_menit || 0),
+      ingat_hari: Number(form.ingat_hari || 0),
     };
 
     try {
@@ -173,12 +179,12 @@ function AdminBarang() {
       <section className="admin-container">
         <div className="admin-heading">
           <div>
-            <span>// PERSEDIAAN</span>
-            <h2>DAFTAR BARANG</h2>
+            <span>// LAYANAN & STOK</span>
+            <h2>LAYANAN & PRODUK</h2>
             <p>
-              Semua barang yang Anda jual. Isi harga beli (modal) & harga jual
-              supaya laba terhitung otomatis. Barang di sini yang dipilih saat
-              Penjualan, Pembelian dan Stok Awal.
+              Daftar layanan salon dan produk yang dijual. Untuk layanan, atur
+              harga, modal bahan, lama pengerjaan (untuk jadwal booking) dan kapan
+              pelanggan diingatkan kembali lewat WhatsApp.
             </p>
           </div>
 
@@ -187,7 +193,7 @@ function AdminBarang() {
             className="btn-primary"
             onClick={() => openCreate()} disabled={kuota.penuh}
           >
-            + TAMBAH BARANG
+            + TAMBAH LAYANAN / PRODUK
           </button>
         </div>
 
@@ -221,7 +227,7 @@ function AdminBarang() {
             </svg>
             <input
               type="search"
-              placeholder="CARI BARANG..."
+              placeholder="CARI LAYANAN / PRODUK..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -250,10 +256,10 @@ function AdminBarang() {
         )}
 
         {loading ? (
-          <Loader text="Memuat barang..." variant="dual" />
+          <Loader text="Memuat layanan & produk..." variant="dual" />
         ) : rows.length === 0 ? (
           <div className="admin-state admin-empty">
-            <strong>BELUM ADA BARANG</strong>
+            <strong>BELUM ADA LAYANAN / PRODUK</strong>
             <span>
               Klik TAMBAH BARANG untuk mulai mengisi daftar barang Anda.
             </span>
@@ -263,12 +269,12 @@ function AdminBarang() {
             <table className="trx-table">
               <thead>
                 <tr>
-                  <th>NAMA BARANG</th>
+                  <th>LAYANAN / PRODUK</th>
                   <th>KATEGORI</th>
                   <th>SATUAN</th>
-                  <th className="num">HARGA BELI</th>
+                  <th className="num">MODAL</th>
                   <th className="num">HARGA JUAL</th>
-                  <th className="num">STOK MIN.</th>
+                  <th className="num">DURASI / STOK MIN.</th>
                   <th className="num">TOTAL STOK</th>
                   <th>STATUS</th>
                   <th className="act">AKSI</th>
@@ -303,7 +309,14 @@ function AdminBarang() {
                         : "-"}
                     </td>
                     <td className="num" data-label="Stok minimum">
-                      {row.stok_minimum}
+                      {kategoriTanpaStok(row.kategori) ? (
+                        <small title="Lama pengerjaan · ingatkan kembali">
+                          {row.durasi_menit || LAYANAN_BAWAAN[row.kategori]?.durasi || 60} mnt
+                          {row.ingat_hari ? ` · ${row.ingat_hari} hr` : ""}
+                        </small>
+                      ) : (
+                        row.stok_minimum
+                      )}
                     </td>
                     <td className="num" data-label="Total stok">
                       {kategoriTanpaStok(row.kategori) ? (
@@ -361,7 +374,7 @@ function AdminBarang() {
             >
               ×
             </button>
-            <h2>{editing ? "EDIT BARANG" : "TAMBAH BARANG"}</h2>
+            <h2>{editing ? "EDIT LAYANAN / PRODUK" : "TAMBAH LAYANAN / PRODUK"}</h2>
 
             {formError && (
               <div className="admin-error">
@@ -402,12 +415,12 @@ function AdminBarang() {
               </div>
 
               <div className="form-group">
-                <label htmlFor="brg-nama">NAMA BARANG</label>
+                <label htmlFor="brg-nama">NAMA LAYANAN / PRODUK</label>
                 <input
                   id="brg-nama"
                   value={form.nama}
                   onChange={(e) => setForm({ ...form, nama: e.target.value })}
-                  placeholder="Contoh: Minyak Goreng 2 L"
+                  placeholder="Contoh: Creambath Ginseng"
                   required
                 />
               </div>
@@ -418,7 +431,7 @@ function AdminBarang() {
                   id="brg-sku"
                   value={form.sku}
                   onChange={(e) => setForm({ ...form, sku: e.target.value })}
-                  placeholder="Contoh: MG-2L atau barcode"
+                  placeholder="Contoh: CRB-01 atau barcode produk"
                 />
               </div>
 
@@ -428,9 +441,16 @@ function AdminBarang() {
                   <select
                     id="brg-kat"
                     value={form.kategori}
-                    onChange={(e) =>
-                      setForm({ ...form, kategori: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const k = e.target.value;
+                      // Kategori layanan: isi durasi & pengingat bawaan
+                      setForm({
+                        ...form,
+                        kategori: k,
+                        durasi_menit: LAYANAN_BAWAAN[k]?.durasi ?? "",
+                        ingat_hari: LAYANAN_BAWAAN[k]?.ingat ?? "",
+                      });
+                    }}
                   >
                     {KATEGORI.map((k) => (
                       <option key={k} value={k}>
@@ -455,23 +475,57 @@ function AdminBarang() {
                     ))}
                   </select>
                 </div>
+                {kategoriTanpaStok(form.kategori) ? (
+                  <div className="form-group">
+                    <label htmlFor="brg-durasi">LAMA PENGERJAAN (MENIT)</label>
+                    <input
+                      id="brg-durasi"
+                      type="number"
+                      min="15"
+                      step="15"
+                      value={form.durasi_menit}
+                      onChange={(e) =>
+                        setForm({ ...form, durasi_menit: e.target.value })
+                      }
+                    />
+                  </div>
+                ) : (
+                  <div className="form-group">
+                    <label htmlFor="brg-min">STOK MINIMUM DI SALON</label>
+                    <input
+                      id="brg-min"
+                      type="number"
+                      min="0"
+                      value={form.stok_minimum}
+                      onChange={(e) =>
+                        setForm({ ...form, stok_minimum: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+
+              {kategoriTanpaStok(form.kategori) && (
                 <div className="form-group">
-                  <label htmlFor="brg-min">STOK MINIMUM DI SALON</label>
+                  <label htmlFor="brg-ingat">INGATKAN PELANGGAN KEMBALI SETELAH (HARI)</label>
                   <input
-                    id="brg-min"
+                    id="brg-ingat"
                     type="number"
                     min="0"
-                    value={form.stok_minimum}
+                    value={form.ingat_hari}
                     onChange={(e) =>
-                      setForm({ ...form, stok_minimum: e.target.value })
+                      setForm({ ...form, ingat_hari: e.target.value })
                     }
                   />
+                  <small className="modal-note">
+                    Contoh: creambath 30 hari, potong rambut 35–42 hari. Isi 0 kalau layanan ini tidak perlu diingatkan.
+                  </small>
                 </div>
-              </div>
+              )}
 
               <div className="pnl-grid-2">
                 <div className="form-group">
-                  <label htmlFor="brg-beli">HARGA BELI / MODAL (Rp)</label>
+                  <label htmlFor="brg-beli">MODAL / BAHAN (Rp)</label>
                   <input
                     id="brg-beli"
                     type="number"

@@ -11,6 +11,8 @@ const SUMBER = {
     toko: ['tokos', 'toko'],
     user: ['users', 'user'],
     terapis: ['terapis', 'terapis'],
+    pelanggan: ['pelanggans', 'pelanggan'],
+    booking: ['bookings', 'booking'],
     biaya: ['biayas', 'biaya'],
     penjualan: ['transaksis', 'transaksi'],
     pembelian: ['transaksis', 'transaksi'],

@@ -9,7 +9,8 @@
 
 import { addDays, getDb, nextId, nowIso, saveDb, tx } from './db';
 import { cekKuota } from './demo';
-import { kategoriTanpaStok, todayJakarta } from '../utils';
+import { kategoriTanpaStok, noWa, selisihHari, todayJakarta } from '../utils';
+import { JAM_BUKA, JAM_TUTUP, LAYANAN_BAWAAN, TEMPLATE_WA } from '../constants';
 
 const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
@@ -434,6 +435,516 @@ export const getKomisiTerapis = (dari = '', sampai = '', tokoId = '') =>
 
 /*
 |--------------------------------------------------------------------------
+| Pelanggan
+|--------------------------------------------------------------------------
+| Pelanggan otomatis tercatat saat kasir mengisi nama/nomor WA, atau bisa
+| ditambah manual. Riwayat kunjungan diambil dari transaksi kasir.
+*/
+
+const isUmum = (nama) => !String(nama || '').trim() || /umum|walk.?in/i.test(String(nama));
+const durasiLayanan = (b) => num(b?.durasi_menit) || LAYANAN_BAWAAN[b?.kategori]?.durasi || 60;
+const ingatLayanan = (b) => (b?.ingat_hari !== undefined && b?.ingat_hari !== null && b?.ingat_hari !== '' ? num(b.ingat_hari) : LAYANAN_BAWAAN[b?.kategori]?.ingat || 0);
+const pelangganList = (db) => db.pelanggans || (db.pelanggans = []);
+
+const resolvePelanggan = (db, { pelanggan_id, nama, telepon, toko_id }) => {
+    const list = pelangganList(db);
+    if (pelanggan_id) {
+        const p = list.find((x) => x.id === Number(pelanggan_id));
+        if (p) {
+            if (!p.telepon && telepon) p.telepon = String(telepon).trim();
+            return p;
+        }
+    }
+    if (isUmum(nama)) return null;
+    const tel = noWa(telepon);
+    let p = tel ? list.find((x) => noWa(x.telepon) === tel) : null;
+    if (!p) p = list.find((x) => lower(x.nama) === lower(nama) && (!tel || !x.telepon));
+    if (p) {
+        if (!p.telepon && telepon) p.telepon = String(telepon).trim();
+        return p;
+    }
+    cekKuota(db, 'pelanggan');
+    p = { id: nextId(db, 'pelanggan'), nama: String(nama).trim(), telepon: String(telepon || '').trim(), toko_id: Number(toko_id) || null, tanggal_lahir: '', catatan: '', created_at: nowIso() };
+    list.push(p);
+    return p;
+};
+
+// Ringkasan kunjungan semua pelanggan dari transaksi kasir
+const statsPelanggan = (db) => {
+    const map = {};
+    db.transaksis
+        .filter((t) => t.jenis === 'penjualan' && t.pelanggan_id)
+        .sort((a, b) => (a.tanggal + a.created_at).localeCompare(b.tanggal + b.created_at))
+        .forEach((t) => {
+            const s = (map[t.pelanggan_id] = map[t.pelanggan_id] || { kunjungan: 0, total: 0, terakhir: '', layanan_terakhir: '', terapis: {}, per_layanan: {} });
+            s.kunjungan += 1;
+            s.total += num(t.total);
+            s.terakhir = t.tanggal;
+            s.toko_terakhir = t.toko_id;
+            s.layanan_terakhir = t.items.map((i) => i.nama).join(', ');
+            t.items.forEach((i) => {
+                if (i.terapis_nama) s.terapis[i.terapis_nama] = (s.terapis[i.terapis_nama] || 0) + 1;
+                if (kategoriTanpaStok(i.kategori)) s.per_layanan[i.barang_id] = { tanggal: t.tanggal, terapis_nama: i.terapis_nama || '', toko_id: t.toko_id, nama: i.nama };
+            });
+        });
+    Object.values(map).forEach((s) => {
+        s.terapis_favorit = Object.entries(s.terapis).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    });
+    return map;
+};
+
+const statusPelanggan = (hari) => {
+    if (hari === null) return 'baru';
+    if (hari <= 45) return 'aktif';
+    if (hari <= 90) return 'jarang';
+    return 'hilang';
+};
+
+// Ulang tahun berikutnya (YYYY-MM-DD) dari tanggal lahir
+const ultahBerikut = (lahir, today) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lahir || '')) return '';
+    const y = Number(today.slice(0, 4));
+    let d = `${y}-${lahir.slice(5)}`;
+    if (d < today) d = `${y + 1}-${lahir.slice(5)}`;
+    return d;
+};
+
+const bookingBerikut = (db, pid, today) =>
+    (db.bookings || [])
+        .filter((b) => b.pelanggan_id === pid && b.tanggal >= today && b.status === 'dijadwalkan')
+        .sort((a, b) => (a.tanggal + a.jam).localeCompare(b.tanggal + b.jam))[0] || null;
+
+const barisPelanggan = (db, p, stats, today) => {
+    const s = stats[p.id];
+    const hari = s?.terakhir ? selisihHari(s.terakhir, today) : null;
+    const ultah = ultahBerikut(p.tanggal_lahir, today);
+    const bk = bookingBerikut(db, p.id, today);
+    return {
+        ...p,
+        kunjungan: s?.kunjungan || 0,
+        total: s?.total || 0,
+        terakhir: s?.terakhir || '',
+        hari_sejak: hari,
+        layanan_terakhir: s?.layanan_terakhir || '',
+        terapis_favorit: s?.terapis_favorit || '',
+        status: statusPelanggan(hari),
+        ultah_berikut: ultah,
+        ultah_dalam: ultah ? selisihHari(today, ultah) : null,
+        booking_berikut: bk ? { id: bk.id, tanggal: bk.tanggal, jam: bk.jam } : null,
+        toko: tokoInfo(db, p.toko_id),
+    };
+};
+
+export const getPelanggans = (filters = {}) =>
+    run(() => {
+        const db = getDb();
+        meFromToken(db);
+        const today = todayJakarta();
+        const stats = statsPelanggan(db);
+        const q = lower(filters.search);
+        const qWa = noWa(filters.search);
+        const all = pelangganList(db).map((p) => barisPelanggan(db, p, stats, today));
+        const data = all
+            .filter((p) => !q || lower(p.nama).includes(q) || (qWa.length >= 4 && noWa(p.telepon).includes(qWa)))
+            .filter((p) => !filters.status || p.status === filters.status || (filters.status === 'ultah' && p.ultah_dalam !== null && p.ultah_dalam <= 7))
+            .filter((p) => !filters.toko_id || sameId(p.toko_id, filters.toko_id))
+            .sort((a, b) => (b.terakhir || b.created_at || '').localeCompare(a.terakhir || a.created_at || ''));
+        return {
+            data,
+            meta: {
+                total: all.length,
+                aktif: all.filter((p) => p.status === 'aktif').length,
+                jarang: all.filter((p) => p.status === 'jarang').length,
+                hilang: all.filter((p) => p.status === 'hilang').length,
+                ultah: all.filter((p) => p.ultah_dalam !== null && p.ultah_dalam <= 7).length,
+            },
+        };
+    });
+
+export const getPelanggan = (id) =>
+    run(() => {
+        const db = getDb();
+        meFromToken(db);
+        const today = todayJakarta();
+        const p = pelangganList(db).find((x) => x.id === Number(id)) || fail('Pelanggan tidak ditemukan.');
+        const riwayat = db.transaksis
+            .filter((t) => t.jenis === 'penjualan' && t.pelanggan_id === p.id)
+            .sort((a, b) => (b.tanggal + b.created_at).localeCompare(a.tanggal + a.created_at))
+            .map((t) => withRelasi(db, t));
+        const bookings = (db.bookings || [])
+            .filter((b) => b.pelanggan_id === p.id)
+            .sort((a, b) => (b.tanggal + b.jam).localeCompare(a.tanggal + a.jam))
+            .map((b) => bookingRelasi(db, b));
+        return { data: { ...barisPelanggan(db, p, statsPelanggan(db), today), riwayat, bookings } };
+    });
+
+const validPelanggan = (db, payload, ignoreId) => {
+    const nama = String(payload.nama || '').trim();
+    if (!nama || isUmum(nama)) fail('Nama pelanggan wajib diisi.');
+    const telepon = String(payload.telepon || '').trim();
+    if (telepon && noWa(telepon).length < 10) fail('Nomor WhatsApp terlalu pendek.');
+    if (telepon && pelangganList(db).some((p) => p.id !== ignoreId && noWa(p.telepon) === noWa(telepon))) {
+        fail('Nomor WhatsApp ini sudah dipakai pelanggan lain.');
+    }
+    const lahir = String(payload.tanggal_lahir || '');
+    if (lahir && !/^\d{4}-\d{2}-\d{2}$/.test(lahir)) fail('Tanggal lahir tidak valid.');
+    return { nama, telepon, tanggal_lahir: lahir, catatan: String(payload.catatan || '').trim(), toko_id: Number(payload.toko_id) || null };
+};
+
+export const createPelanggan = (payload) =>
+    run(() =>
+        tx((db) => {
+            const me = meFromToken(db);
+            cekKuota(db, 'pelanggan');
+            const data = validPelanggan(db, payload);
+            if (me.role !== 'admin' || !data.toko_id) data.toko_id = me.role === 'admin' ? data.toko_id : me.toko_id;
+            const p = { id: nextId(db, 'pelanggan'), ...data, created_at: nowIso() };
+            pelangganList(db).push(p);
+            return { message: `Pelanggan ${p.nama} ditambahkan.`, data: p };
+        }),
+    );
+
+export const updatePelanggan = (id, payload) =>
+    run(() =>
+        tx((db) => {
+            meFromToken(db);
+            const p = pelangganList(db).find((x) => x.id === Number(id)) || fail('Pelanggan tidak ditemukan.');
+            Object.assign(p, validPelanggan(db, { ...payload, toko_id: payload.toko_id || p.toko_id }, p.id), { updated_at: nowIso() });
+            return { message: `Data ${p.nama} diperbarui.`, data: p };
+        }),
+    );
+
+export const deletePelanggan = (id) =>
+    run(() =>
+        tx((db) => {
+            requireAdmin(meFromToken(db));
+            const pid = Number(id);
+            const p = pelangganList(db).find((x) => x.id === pid) || fail('Pelanggan tidak ditemukan.');
+            db.transaksis.forEach((t) => {
+                if (t.pelanggan_id === pid) t.pelanggan_id = null;
+            });
+            (db.bookings || []).forEach((b) => {
+                if (b.pelanggan_id === pid) b.pelanggan_id = null;
+            });
+            db.pelanggans = pelangganList(db).filter((x) => x.id !== pid);
+            return { message: `${p.nama} dihapus. Riwayat transaksinya tetap tersimpan atas nama tersebut.` };
+        }),
+    );
+
+/*
+|--------------------------------------------------------------------------
+| Pengingat WhatsApp
+|--------------------------------------------------------------------------
+| Daftar pelanggan yang sudah waktunya datang lagi (berdasarkan "ingatkan
+| kembali setelah X hari" di tiap layanan) dan yang berulang tahun.
+| Pesan dikirim lewat link wa.me: WhatsApp terbuka dengan pesan siap kirim.
+*/
+
+const templateWa = (db) => ({
+    pengingat: db.pengaturan?.template_pengingat || TEMPLATE_WA.pengingat,
+    ultah: db.pengaturan?.template_ultah || TEMPLATE_WA.ultah,
+    booking: db.pengaturan?.template_booking || TEMPLATE_WA.booking,
+});
+
+export const getPengingat = (filters = {}) =>
+    run(() => {
+        const db = getDb();
+        const me = meFromToken(db);
+        const tokoId = me.role === 'admin' ? filters.toko_id : me.toko_id;
+        const ahead = Number(filters.ahead ?? 7);
+        const today = todayJakarta();
+        const batas = addDays(today, ahead);
+        const stats = statsPelanggan(db);
+        const terkirim = Object.fromEntries((db.pengingats || []).map((x) => [x.kunci, x]));
+        const punyaBooking = new Set((db.bookings || []).filter((b) => b.tanggal >= today && b.status === 'dijadwalkan').map((b) => b.pelanggan_id));
+
+        const jatuh_tempo = [];
+        const ulang_tahun = [];
+        pelangganList(db).forEach((p) => {
+            const s = stats[p.id];
+            const tokoP = s?.toko_terakhir || p.toko_id;
+            if (tokoId && !sameId(tokoP, tokoId)) return;
+            const toko = tokoInfo(db, tokoP);
+
+            // Kembali perawatan: ambil layanan yang paling dulu jatuh tempo
+            if (s && !punyaBooking.has(p.id)) {
+                let best = null;
+                Object.entries(s.per_layanan).forEach(([bid, v]) => {
+                    const b = db.barangs.find((x) => x.id === Number(bid));
+                    const ingat = ingatLayanan(b);
+                    if (!b || !ingat) return;
+                    const due = addDays(v.tanggal, ingat);
+                    if (due > batas) return;
+                    if (!best || due < best.jatuh_tempo) best = { barang_id: b.id, layanan: b.nama, terakhir: v.tanggal, jatuh_tempo: due, terapis_nama: v.terapis_nama, ingat };
+                });
+                if (best) {
+                    const kunci = `pengingat:${p.id}:${best.barang_id}:${best.terakhir}`;
+                    jatuh_tempo.push({
+                        jenis: 'pengingat',
+                        kunci,
+                        pelanggan_id: p.id,
+                        nama: p.nama,
+                        telepon: p.telepon,
+                        catatan: p.catatan,
+                        toko,
+                        ...best,
+                        hari_sejak: selisihHari(best.terakhir, today),
+                        telat: selisihHari(best.jatuh_tempo, today),
+                        terkirim_at: terkirim[kunci]?.dikirim_at || '',
+                    });
+                }
+            }
+
+            // Ulang tahun dalam rentang ini
+            const ultah = ultahBerikut(p.tanggal_lahir, today);
+            if (ultah && ultah <= batas) {
+                const kunci = `ultah:${p.id}:${ultah.slice(0, 4)}`;
+                ulang_tahun.push({
+                    jenis: 'ultah',
+                    kunci,
+                    pelanggan_id: p.id,
+                    nama: p.nama,
+                    telepon: p.telepon,
+                    toko,
+                    tanggal_ultah: ultah,
+                    dalam_hari: selisihHari(today, ultah),
+                    usia: Number(ultah.slice(0, 4)) - Number(p.tanggal_lahir.slice(0, 4)),
+                    terapis_nama: s?.terapis_favorit || '',
+                    terkirim_at: terkirim[kunci]?.dikirim_at || '',
+                });
+            }
+        });
+
+        jatuh_tempo.sort((a, b) => b.telat - a.telat);
+        ulang_tahun.sort((a, b) => a.dalam_hari - b.dalam_hari);
+        const riwayat = (db.pengingats || [])
+            .filter((x) => x.dikirim_at >= addDays(today, -30))
+            .filter((x) => !tokoId || sameId(x.toko_id, tokoId))
+            .sort((a, b) => b.dikirim_at.localeCompare(a.dikirim_at))
+            .map((x) => ({ ...x, user: userInfo(db, x.user_id) }));
+
+        return { data: { jatuh_tempo, ulang_tahun, riwayat }, template: templateWa(db) };
+    });
+
+export const tandaiPengingat = (item) =>
+    run(() =>
+        tx((db) => {
+            const me = meFromToken(db);
+            db.pengingats = db.pengingats || [];
+            if (!item?.kunci) fail('Pengingat tidak valid.');
+            if (db.pengingats.some((x) => x.kunci === item.kunci)) return { message: 'Sudah ditandai terkirim.' };
+            db.pengingats.push({
+                id: nextId(db, 'pengingat'),
+                kunci: item.kunci,
+                jenis: item.jenis,
+                pelanggan_id: item.pelanggan_id,
+                nama: item.nama,
+                layanan: item.layanan || '',
+                toko_id: item.toko?.id || null,
+                dikirim_at: nowIso(),
+                user_id: me.id,
+            });
+            return { message: `Pengingat untuk ${item.nama} ditandai terkirim.` };
+        }),
+    );
+
+export const batalTandaiPengingat = (kunci) =>
+    run(() =>
+        tx((db) => {
+            meFromToken(db);
+            db.pengingats = (db.pengingats || []).filter((x) => x.kunci !== kunci);
+            return { message: 'Tanda terkirim dibatalkan.' };
+        }),
+    );
+
+export const getTemplateWa = () =>
+    run(() => {
+        const db = getDb();
+        meFromToken(db);
+        return { data: templateWa(db), bawaan: TEMPLATE_WA };
+    });
+
+export const saveTemplateWa = (payload) =>
+    run(() =>
+        tx((db) => {
+            requireAdmin(meFromToken(db));
+            db.pengaturan = {
+                ...(db.pengaturan || {}),
+                template_pengingat: String(payload.pengingat || '').trim(),
+                template_ultah: String(payload.ultah || '').trim(),
+                template_booking: String(payload.booking || '').trim(),
+            };
+            return { message: 'Template pesan WhatsApp disimpan.', data: templateWa(db) };
+        }),
+    );
+
+/*
+|--------------------------------------------------------------------------
+| Booking
+|--------------------------------------------------------------------------
+| Jadwal pelanggan per terapis. Terapis yang sama tidak bisa dibooking di jam
+| yang bertabrakan. Saat pelanggan datang, booking dibuka di Kasir dan
+| otomatis berstatus "selesai" setelah transaksinya disimpan.
+*/
+
+export const STATUS_BOOKING = {
+    dijadwalkan: 'Dijadwalkan',
+    datang: 'Sedang dilayani',
+    selesai: 'Selesai',
+    batal: 'Batal',
+    tidak_datang: 'Tidak datang',
+};
+const STATUS_AKTIF = ['dijadwalkan', 'datang'];
+const keMenit = (jam) => {
+    const [h, m] = String(jam || '').split(':').map(Number);
+    return h * 60 + (m || 0);
+};
+const keJam = (menit) => `${String(Math.floor(menit / 60)).padStart(2, '0')}:${String(menit % 60).padStart(2, '0')}`;
+
+const bookingRelasi = (db, b) => ({
+    ...b,
+    selesai_jam: keJam(keMenit(b.jam) + num(b.durasi)),
+    toko: tokoInfo(db, b.toko_id),
+    pelanggan: pelangganList(db).find((p) => p.id === b.pelanggan_id) || null,
+    user: userInfo(db, b.user_id),
+});
+
+export const getBookings = (filters = {}) =>
+    run(() => {
+        const db = getDb();
+        const me = meFromToken(db);
+        const tokoId = me.role === 'admin' ? filters.toko_id : me.toko_id;
+        const data = (db.bookings || [])
+            .filter(
+                (b) =>
+                    (!tokoId || sameId(b.toko_id, tokoId)) &&
+                    (!filters.tanggal || b.tanggal === filters.tanggal) &&
+                    inRange(b.tanggal, filters.dari, filters.sampai) &&
+                    (!filters.status || b.status === filters.status) &&
+                    (!filters.pelanggan_id || sameId(b.pelanggan_id, filters.pelanggan_id)),
+            )
+            .sort((a, b) => (a.tanggal + a.jam).localeCompare(b.tanggal + b.jam))
+            .map((b) => bookingRelasi(db, b));
+        return { data };
+    });
+
+const validBooking = (db, me, payload, existing) => {
+    const toko_id = me.role === 'admin' ? Number(payload.toko_id || existing?.toko_id) : me.toko_id;
+    const toko = db.tokos.find((t) => t.id === toko_id) || fail('Pilih salon dulu.');
+    const tanggal = String(payload.tanggal || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fail('Tanggal booking tidak valid.');
+    const jam = String(payload.jam || '');
+    if (!/^\d{2}:\d{2}$/.test(jam)) fail('Jam booking tidak valid.');
+    const mulai = keMenit(jam);
+    if (mulai < JAM_BUKA * 60 || mulai >= JAM_TUTUP * 60) fail(`Salon buka jam ${JAM_BUKA}.00–${JAM_TUTUP}.00.`);
+
+    const rawItems = (payload.items || []).filter((i) => i.barang_id);
+    if (!rawItems.length) fail('Pilih minimal 1 layanan.');
+    const items = rawItems.map((i) => {
+        const b = db.barangs.find((x) => x.id === Number(i.barang_id)) || fail('Layanan tidak ditemukan.');
+        const tid = Number(i.terapis_id) || null;
+        const t = tid ? terapisList(db).find((x) => x.id === tid) : null;
+        if (tid && !t) fail(`Terapis untuk ${b.nama} tidak ditemukan.`);
+        if (t && t.toko_id !== toko_id) fail(`${t.nama} bukan terapis di ${toko.nama}.`);
+        return { barang_id: b.id, nama: b.nama, kategori: b.kategori, kondisi: b.kondisi, harga: num(b.harga_jual_terakhir), durasi: durasiLayanan(b), terapis_id: t?.id || null, terapis_nama: t?.nama || '' };
+    });
+    const durasi = num(payload.durasi) > 0 ? num(payload.durasi) : items.reduce((s, i) => s + i.durasi, 0);
+    if (mulai + durasi > JAM_TUTUP * 60) fail(`Booking ini selesai jam ${keJam(mulai + durasi)}, melewati jam tutup ${JAM_TUTUP}.00. Majukan jamnya.`);
+
+    // Cek bentrok jadwal terapis
+    const terapisIds = [...new Set(items.map((i) => i.terapis_id).filter(Boolean))];
+    (db.bookings || []).forEach((b) => {
+        if (b.id === existing?.id || b.tanggal !== tanggal || !STATUS_AKTIF.includes(b.status)) return;
+        const a = keMenit(b.jam);
+        const z = a + num(b.durasi);
+        if (!(mulai < z && a < mulai + durasi)) return;
+        const sama = b.items.find((i) => terapisIds.includes(i.terapis_id));
+        if (sama) fail(`${sama.terapis_nama} sudah ada booking ${b.jam}–${keJam(z)} (${b.pelanggan_nama}). Pilih jam atau terapis lain.`);
+    });
+
+    if (isUmum(payload.pelanggan_nama) && !payload.pelanggan_id) fail('Isi nama pelanggan yang booking.');
+    const p = resolvePelanggan(db, { pelanggan_id: payload.pelanggan_id, nama: payload.pelanggan_nama, telepon: payload.telepon, toko_id });
+
+    return {
+        toko_id,
+        pelanggan_id: p?.id || null,
+        pelanggan_nama: p?.nama || String(payload.pelanggan_nama).trim(),
+        telepon: String(payload.telepon || p?.telepon || '').trim(),
+        tanggal,
+        jam,
+        durasi,
+        items,
+        catatan: String(payload.catatan || '').trim(),
+        sumber: payload.sumber || 'WhatsApp',
+    };
+};
+
+export const createBooking = (payload) =>
+    run(() =>
+        tx((db) => {
+            const me = meFromToken(db);
+            db.bookings = db.bookings || [];
+            cekKuota(db, 'booking');
+            const data = validBooking(db, me, payload);
+            const id = nextId(db, 'booking');
+            const b = { id, kode: `BK-${data.tanggal.replace(/-/g, '').slice(2)}-${String(id).padStart(3, '0')}`, ...data, status: 'dijadwalkan', user_id: me.id, created_at: nowIso() };
+            db.bookings.push(b);
+            return { message: `Booking ${b.pelanggan_nama} jam ${b.jam} tersimpan.`, data: bookingRelasi(db, b) };
+        }),
+    );
+
+const cariBookingMilik = (db, me, id) => {
+    const b = (db.bookings || []).find((x) => x.id === Number(id)) || fail('Booking tidak ditemukan.');
+    if (me.role !== 'admin' && b.toko_id !== me.toko_id) fail('Booking ini milik salon lain.');
+    return b;
+};
+
+export const updateBooking = (id, payload) =>
+    run(() =>
+        tx((db) => {
+            const me = meFromToken(db);
+            const b = cariBookingMilik(db, me, id);
+            if (b.status === 'selesai') fail('Booking yang sudah selesai tidak bisa diubah.');
+            Object.assign(b, validBooking(db, me, payload, b), { updated_at: nowIso() });
+            return { message: 'Booking diperbarui.', data: bookingRelasi(db, b) };
+        }),
+    );
+
+export const setStatusBooking = (id, status) =>
+    run(() =>
+        tx((db) => {
+            const me = meFromToken(db);
+            const b = cariBookingMilik(db, me, id);
+            if (!STATUS_BOOKING[status] || status === 'selesai') fail('Status tidak valid.');
+            if (b.status === 'selesai') fail('Booking sudah selesai dibayar.');
+            if (STATUS_AKTIF.includes(status) && !STATUS_AKTIF.includes(b.status)) {
+                // Diaktifkan lagi: pastikan jadwal terapis tidak bentrok
+                validBooking(db, { role: 'admin' }, { ...b, items: b.items }, b);
+            }
+            b.status = status;
+            b.updated_at = nowIso();
+            return { message: `Booking ${b.pelanggan_nama}: ${STATUS_BOOKING[status].toLowerCase()}.`, data: bookingRelasi(db, b) };
+        }),
+    );
+
+export const deleteBooking = (id) =>
+    run(() =>
+        tx((db) => {
+            requireAdmin(meFromToken(db));
+            db.bookings = (db.bookings || []).filter((b) => b.id !== Number(id));
+            return { message: 'Booking dihapus.' };
+        }),
+    );
+
+export const getBooking = (id) =>
+    run(() => {
+        const db = getDb();
+        const me = meFromToken(db);
+        return { data: bookingRelasi(db, cariBookingMilik(db, me, id)) };
+    });
+
+/*
+|--------------------------------------------------------------------------
 | Barang & stok
 |--------------------------------------------------------------------------
 */
@@ -478,6 +989,8 @@ const validBarang = (db, payload, ignoreId) => {
         harga_beli_terakhir: num(payload.harga_beli_terakhir),
         harga_jual_terakhir: num(payload.harga_jual_terakhir),
         stok_minimum: num(payload.stok_minimum),
+        durasi_menit: kategoriTanpaStok(kategori) ? num(payload.durasi_menit) || LAYANAN_BAWAAN[kategori]?.durasi || 60 : 0,
+        ingat_hari: kategoriTanpaStok(kategori) ? num(payload.ingat_hari) : 0,
         is_active: payload.is_active !== false,
         gambar: payload.gambar || '',
     };
@@ -816,11 +1329,15 @@ const buildTrx = (db, me, payload, existing) => {
         if (i.terapis_id) i.komisi = Math.round((i.qty * i.harga * faktor * num(i.komisi_persen)) / 100);
     });
 
+    // Penjualan: hubungkan ke data pelanggan (dibuat otomatis kalau belum ada)
+    const pelanggan = jenis === 'penjualan' ? resolvePelanggan(db, { pelanggan_id: payload.pelanggan_id, nama: payload.pihak_nama, telepon: payload.pihak_kontak, toko_id }) : null;
+
     return {
         jenis,
         toko_id,
         tanggal,
-        pihak_nama: String(payload.pihak_nama).trim(),
+        pelanggan_id: pelanggan?.id || null,
+        pihak_nama: pelanggan?.nama || String(payload.pihak_nama).trim(),
         pihak_kontak: payload.pihak_kontak || '',
         items,
         subtotal,
@@ -857,6 +1374,13 @@ export const createTransaksi = (payload) =>
             db.transaksis.push(trx);
             applyStok(db, trx, 1);
             updateHargaTerakhir(db, trx);
+            // Dari booking: tandai booking selesai
+            const bk = payload.booking_id ? (db.bookings || []).find((b) => b.id === Number(payload.booking_id)) : null;
+            if (bk) {
+                bk.status = 'selesai';
+                bk.transaksi_id = trx.id;
+                if (!bk.pelanggan_id) bk.pelanggan_id = trx.pelanggan_id;
+            }
             return {
                 message: trx.jenis === 'penjualan' ? `Penjualan ${trx.kode} tersimpan. Stok berkurang otomatis.` : `Pembelian ${trx.kode} tersimpan. Stok bertambah otomatis.`,
                 data: withRelasi(db, trx),
@@ -896,6 +1420,12 @@ export const deleteTransaksi = (id) =>
                 });
             }
             db.transaksis = db.transaksis.filter((t) => t.id !== trx.id);
+            (db.bookings || []).forEach((b) => {
+                if (b.transaksi_id === trx.id) {
+                    b.status = 'datang';
+                    b.transaksi_id = null;
+                }
+            });
             return { message: 'Transaksi dihapus.' };
         }),
     );
@@ -1213,6 +1743,8 @@ export const getDbInfo = () => {
         transaksi: db.transaksis.length,
         biaya: db.biayas.length,
         terapis: (db.terapis || []).length,
+        pelanggan: (db.pelanggans || []).length,
+        booking: (db.bookings || []).length,
         bytes,
     };
 };

@@ -140,3 +140,35 @@ export async function exportExcel(filename, sheets) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/* ----------------------- WhatsApp & pelanggan ----------------------- */
+
+// "0812-3456 789" -> "628123456789" (format wa.me)
+export function noWa(value) {
+    let d = String(value || '').replace(/\D/g, '');
+    if (!d) return '';
+    if (d.startsWith('0')) d = `62${d.slice(1)}`;
+    else if (d.startsWith('8')) d = `62${d}`;
+    return d;
+}
+
+// Ganti {nama}, {layanan}, dst. di template pesan
+export function isiTemplate(template, data) {
+    return String(template || '').replace(/\{(\w+)\}/g, (m, key) => (data[key] ?? data[key] === 0 ? String(data[key]) : m));
+}
+
+// Link buka WhatsApp dengan pesan siap kirim (pengguna tinggal tekan kirim)
+export function waLink(telepon, pesan = '') {
+    const nomor = noWa(telepon);
+    const text = pesan ? `?text=${encodeURIComponent(pesan)}` : '';
+    return nomor ? `https://wa.me/${nomor}${text}` : `https://wa.me/${text}`;
+}
+
+// Selisih hari antara dua tanggal YYYY-MM-DD (b - a)
+export function selisihHari(a, b) {
+    return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+}
+
+export function formatTanggalPendek(ymd) {
+    return ymd ? new Date(`${ymd}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+}

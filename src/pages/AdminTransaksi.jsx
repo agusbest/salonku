@@ -15,6 +15,8 @@ import { getKuota } from '../services/demo';
 import {
     createTransaksi,
     deleteTransaksi,
+    getBooking,
+    getPelanggans,
     getStok,
     getTerapis,
     getTokos,
@@ -101,6 +103,9 @@ const initialForm = (jenis) => ({
     tanggal: today(),
     pihak_nama: '',
     pihak_kontak: '',
+    pelanggan_id: '',
+    booking_id: '',
+    booking_kode: '',
     items: [emptyItem(jenis)],
     diskon: '',
     metode_bayar: 'Tunai',
@@ -226,14 +231,71 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
             .catch(() => setBarangs([]));
     }, []);
 
-    // Dari dashboard: /admin/penjualan?baru=1 langsung buka form
+    // Data pelanggan untuk saran nama di form kasir
+    const [pelanggans, setPelanggans] = useState([]);
+    const [suggestPelanggan, setSuggestPelanggan] = useState(false);
+    const loadPelanggans = useCallback(() => {
+        if (jenis !== 'penjualan') return;
+        getPelanggans()
+            .then((res) => setPelanggans(res.data || []))
+            .catch(() => setPelanggans([]));
+    }, [jenis]);
     useEffect(() => {
-        if (searchParams.get('baru') === '1' && user) {
+        loadPelanggans();
+    }, [loadPelanggans]);
+
+    // Dari dashboard: /admin/penjualan?baru=1 langsung buka form
+    // Dari booking:   /admin/penjualan?booking=ID → layanan, terapis & pelanggan terisi otomatis
+    useEffect(() => {
+        if (!user) return;
+        if (searchParams.get('baru') === '1') {
             openCreate();
             setSearchParams({}, { replace: true });
         }
+        const bookingId = searchParams.get('booking');
+        if (bookingId && jenis === 'penjualan' && tokos.length) {
+            setSearchParams({}, { replace: true });
+            getBooking(bookingId)
+                .then(({ data: b }) => {
+                    openCreate();
+                    setForm((prev) => ({
+                        ...prev,
+                        toko_id: String(b.toko_id),
+                        pihak_nama: b.pelanggan_nama,
+                        pihak_kontak: b.telepon || '',
+                        pelanggan_id: b.pelanggan_id ? String(b.pelanggan_id) : '',
+                        booking_id: String(b.id),
+                        booking_kode: b.kode,
+                        catatan: b.catatan || '',
+                        items: b.items.map((i) => ({
+                            nama: i.nama,
+                            kategori: i.kategori,
+                            kondisi: i.kondisi || 'Kali',
+                            qty: 1,
+                            harga: i.harga,
+                            terapis_id: i.terapis_id ? String(i.terapis_id) : '',
+                        })),
+                    }));
+                })
+                .catch((err) => setError(err.message));
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchParams, user]);
+    }, [searchParams, user, tokos.length]);
+
+    const pelangganCocok = (() => {
+        const q = String(form.pihak_nama || '').trim().toLowerCase();
+        if (jenis !== 'penjualan' || !q || form.pelanggan_id) return [];
+        const d = q.replace(/\D/g, '');
+        return pelanggans
+            .filter((p) => p.nama.toLowerCase().includes(q) || (d.length >= 4 && String(p.telepon || '').replace(/\D/g, '').includes(d)))
+            .slice(0, 6);
+    })();
+    const pelangganTerpilih = form.pelanggan_id ? pelanggans.find((p) => String(p.id) === String(form.pelanggan_id)) : null;
+
+    const pilihPelanggan = (p) => {
+        setForm((prev) => ({ ...prev, pelanggan_id: String(p.id), pihak_nama: p.nama, pihak_kontak: p.telepon || prev.pihak_kontak }));
+        setSuggestPelanggan(false);
+    };
 
     const flash = (message) => {
         setSuccessMessage(message);
@@ -282,6 +344,9 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
             tanggal: row.tanggal,
             pihak_nama: row.pihak_nama || '',
             pihak_kontak: row.pihak_kontak || '',
+            pelanggan_id: row.pelanggan_id ? String(row.pelanggan_id) : '',
+            booking_id: '',
+            booking_kode: '',
             items: (row.items || []).map((item) => ({
                 nama: item.nama || '',
                 kategori: item.kategori || KATEGORI[0],
@@ -381,6 +446,8 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
             tanggal: form.tanggal,
             pihak_nama: form.pihak_nama,
             pihak_kontak: form.pihak_kontak || null,
+            pelanggan_id: form.pelanggan_id ? Number(form.pelanggan_id) : null,
+            booking_id: form.booking_id ? Number(form.booking_id) : null,
             items: form.items.map((item) => ({
                 nama: item.nama,
                 kategori: item.kategori,
@@ -407,6 +474,7 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
             flash(res.message || 'Transaksi tersimpan.');
             await loadData();
             loadBarangs();
+            loadPelanggans();
 
             // Setelah penjualan baru tersimpan, langsung tampilkan nota
             if (!editing && jenis === 'penjualan' && res.data) {
@@ -925,7 +993,7 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
                         <span className="modal-kicker">
                             // {editing ? `EDIT ${editing.kode}` : cfg.addLabel}
                         </span>
-                        <h2>{editing ? `EDIT ${cfg.title}` : cfg.addLabel}</h2>
+                        <h2>{editing ? `EDIT ${cfg.title}` : cfg.addLabel}{form.booking_kode && <span className="trx-booking-tag">Dari booking {form.booking_kode}</span>}</h2>
 
                         {formError && (
                             <div className="admin-error">
@@ -982,16 +1050,48 @@ function AdminTransaksi({ jenis = 'penjualan' }) {
                                     />
                                 </div>
 
-                                <div className="form-group">
+                                <div className="form-group trx-pihak-group">
                                     <label htmlFor="trx-pihak">{cfg.pihakLabel}</label>
                                     <input
                                         id="trx-pihak"
                                         type="text"
                                         value={form.pihak_nama}
-                                        onChange={(e) => setField('pihak_nama', e.target.value)}
-                                        placeholder={cfg.pihakPlaceholder}
+                                        onChange={(e) => {
+                                            setForm((prev) => ({ ...prev, pihak_nama: e.target.value, pelanggan_id: '' }));
+                                            setSuggestPelanggan(true);
+                                        }}
+                                        onFocus={() => setSuggestPelanggan(true)}
+                                        onBlur={() => setTimeout(() => setSuggestPelanggan(false), 150)}
+                                        placeholder={jenis === 'penjualan' ? 'Ketik nama / no. WA, atau Pelanggan Umum' : cfg.pihakPlaceholder}
+                                        autoComplete="off"
                                         required
                                     />
+                                    {jenis === 'penjualan' && form.pihak_nama && (
+                                        <small className="trx-stok-hint">
+                                            {pelangganTerpilih
+                                                ? `✓ ${pelangganTerpilih.kunjungan ? `${pelangganTerpilih.kunjungan}× kunjungan` : 'Pelanggan terdaftar · kunjungan pertama'}${pelangganTerpilih.terapis_favorit ? ` · favorit ${pelangganTerpilih.terapis_favorit}` : ''}`
+                                                : /umum/i.test(form.pihak_nama)
+                                                  ? 'Walk-in, tidak disimpan'
+                                                  : 'Pelanggan baru, otomatis tersimpan'}
+                                        </small>
+                                    )}
+                                    {jenis === 'penjualan' && pelangganTerpilih?.catatan && <small className="trx-pelanggan-note">📝 {pelangganTerpilih.catatan}</small>}
+                                    {suggestPelanggan && pelangganCocok.length > 0 && (
+                                        <ul className="trx-suggest">
+                                            {pelangganCocok.map((p) => (
+                                                <li key={p.id}>
+                                                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pilihPelanggan(p)}>
+                                                        <i className="trx-suggest-img plg-avatar-mini">{p.nama.replace(/^(Bu|Pak|Mbak|Mas|Kak)\s+/i, '').slice(0, 1)}</i>
+                                                        <span>
+                                                            <strong>{p.nama}</strong>
+                                                            <small>{[p.telepon, p.terapis_favorit && `favorit ${p.terapis_favorit}`].filter(Boolean).join(' · ')}</small>
+                                                        </span>
+                                                        <em className="ada">{p.kunjungan}×</em>
+                                                    </button>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
                                 </div>
 
                                 <div className="form-group">

@@ -3,6 +3,9 @@ import { Link } from "react-router-dom";
 import AdminNavbar from "../components/AdminNavbar";
 import useCurrentUser from "../hooks/useCurrentUser";
 import {
+  STATUS_BOOKING,
+  getBookings,
+  getPengingat,
   getRingkasanTransaksi,
   getStok,
   getTokos,
@@ -49,6 +52,8 @@ function AdminDashboard() {
   const [sampai, setSampai] = useState(today);
   const [ringkasan, setRingkasan] = useState(null);
   const [transaksis, setTransaksis] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [pengingat, setPengingat] = useState(null);
   const [stok, setStok] = useState({ data: [], tokos: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -60,7 +65,7 @@ function AdminDashboard() {
       const pDari = admin ? dari || AWAL_DATA : today;
       const pSampai = admin ? sampai || today : today;
 
-      const [r, t, s] = await Promise.all([
+      const [r, t, s, bk, pg] = await Promise.all([
         getRingkasanTransaksi(pDari, pSampai, tokoId),
         getTransaksis({
           dari: pDari,
@@ -69,8 +74,12 @@ function AdminDashboard() {
           limit: 10,
         }),
         getStok(),
+        getBookings({ tanggal: today, toko_id: tokoId }),
+        getPengingat({ ahead: 0, toko_id: tokoId }),
       ]);
 
+      setBookings(bk.data || []);
+      setPengingat(pg.data);
       setRingkasan(r.data);
       setTransaksis(t.data || []);
       setStok({ data: s.data || [], tokos: s.tokos || [] });
@@ -316,6 +325,64 @@ function AdminDashboard() {
               {formatAngka(stokRows.filter((b) => b.qty > 0).length)} jenis
               produk · stok saat ini
             </small>
+          </div>
+        </div>
+
+        {/* BOOKING & PENGINGAT HARI INI */}
+        <div className="lp-grid dash-salon-grid">
+          <div className="dash-panel">
+            <div className="dash-panel-head">
+              <h3>
+                Booking hari ini <span className="dash-count">· {bookings.filter((b) => b.status !== "batal" && b.status !== "tidak_datang").length} pelanggan</span>
+              </h3>
+              <Link to="/admin/booking">Lihat jadwal →</Link>
+            </div>
+            {bookings.length === 0 ? (
+              <p className="dash-empty">Belum ada booking hari ini.</p>
+            ) : (
+              <ul className="bk-list dash-bk-list">
+                {bookings.slice(0, 6).map((b) => (
+                  <li key={b.id}>
+                    <Link to="/admin/booking">
+                      <span className="bk-list-jam">{b.jam}<small>{b.selesai_jam}</small></span>
+                      <span className="bk-list-info">
+                        <strong>{b.pelanggan_nama}</strong>
+                        <small>{b.items.map((i) => `${i.nama}${i.terapis_nama ? ` · ${i.terapis_nama}` : ""}`).join(", ")}{admin && !tokoId ? ` · ${b.toko?.kode}` : ""}</small>
+                      </span>
+                      <span className={`bk-badge st-${b.status}`}>{STATUS_BOOKING[b.status]}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="dash-panel">
+            <div className="dash-panel-head">
+              <h3>Pengingat WhatsApp</h3>
+              <Link to="/admin/pengingat">Buka pengingat →</Link>
+            </div>
+            {(() => {
+              const jt = (pengingat?.jatuh_tempo || []).filter((x) => !x.terkirim_at);
+              const ut = (pengingat?.ulang_tahun || []).filter((x) => !x.terkirim_at);
+              if (!jt.length && !ut.length) return <p className="dash-empty">Semua pelanggan sudah diingatkan hari ini 🎉</p>;
+              return (
+                <>
+                  <div className="dash-pgw-stat">
+                    <Link to="/admin/pengingat"><b>{jt.length}</b><span>waktunya perawatan lagi</span></Link>
+                    <Link to="/admin/pengingat"><b>{ut.length}</b><span>ulang tahun hari ini</span></Link>
+                  </div>
+                  <ul className="dash-pgw-list">
+                    {jt.slice(0, 4).map((x) => (
+                      <li key={x.kunci}>
+                        <strong>{x.nama}</strong>
+                        <small>{x.layanan} · {x.hari_sejak} hari lalu</small>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              );
+            })()}
           </div>
         </div>
 

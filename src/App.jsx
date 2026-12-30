@@ -16,6 +16,9 @@ const pages = {
     AdminBiaya: () => import('./pages/AdminBiaya'),
     AdminLaporan: () => import('./pages/AdminLaporan'),
     AdminTerapis: () => import('./pages/AdminTerapis'),
+    AdminBooking: () => import('./pages/AdminBooking'),
+    AdminPelanggan: () => import('./pages/AdminPelanggan'),
+    AdminPengingat: () => import('./pages/AdminPengingat'),
 };
 
 const Login = lazy(pages.Login);
@@ -28,6 +31,9 @@ const AdminBarang = lazy(pages.AdminBarang);
 const AdminBiaya = lazy(pages.AdminBiaya);
 const AdminLaporan = lazy(pages.AdminLaporan);
 const AdminTerapis = lazy(pages.AdminTerapis);
+const AdminBooking = lazy(pages.AdminBooking);
+const AdminPelanggan = lazy(pages.AdminPelanggan);
+const AdminPengingat = lazy(pages.AdminPengingat);
 
 /** Setelah login, unduh halaman panel lain di belakang layar supaya pindah menu instan. */
 function usePrefetchPanel() {
@@ -115,6 +121,9 @@ function App() {
             <Route path="/admin/users" element={<AdminRoute><AdminUsers /></AdminRoute>} />
             <Route path="/admin/laporan" element={<AdminRoute><AdminLaporan /></AdminRoute>} />
             <Route path="/admin/terapis" element={<AdminRoute><AdminTerapis /></AdminRoute>} />
+            <Route path="/admin/booking" element={<ProtectedRoute><AdminBooking /></ProtectedRoute>} />
+            <Route path="/admin/pelanggan" element={<ProtectedRoute><AdminPelanggan /></ProtectedRoute>} />
+            <Route path="/admin/pengingat" element={<ProtectedRoute><AdminPengingat /></ProtectedRoute>} />
 
             <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
